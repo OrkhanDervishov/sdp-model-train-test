@@ -1,0 +1,217 @@
+# AllClear: 13-band optical SADER, random initialization, no external weights.
+# Download data separately; train/val use raw ROI folders unless a manifest is set.
+# Uses SADER's Euler sampler without external MAE weights.
+model:
+  base_learning_rate: 0.0001
+  target: sgm.models.diffusion.TemporalResidualDiffusionEngine
+  params:
+    input_key: target
+    mean_key: S2
+    compile_model: false
+    use_ema: true
+    use_flash_attn2: false
+    ckpt_path: null
+    sigma_st_config:
+      target: sgm.modules.diffusionmodules.sigma2st.EDMSigma2St
+      params:
+        alpha: 3.0
+    denoiser_config:
+      target: sgm.modules.diffusionmodules.denoiser.TemporalResidualDenoiser
+      params:
+        scaling_config:
+          target: sgm.modules.diffusionmodules.denoiser_scaling.TemporalResidualEDMScaling
+          params:
+            sigma_input: 1.0
+            sigma_mu: 1.0
+    network_wrapper: sgm.modules.diffusionmodules.wrappers.TemporalCloudRemovalWrapper
+    network_config:
+      target: sgm.modules.diffusionmodules.k_diffusion.image_unet_TemporalAdm_New.UNetModel
+      params:
+        image_size: 256
+        in_channels: 26
+        model_channels: 64
+        noise_channels: 13
+        condition_net_multiple: 1
+        out_channels: 13
+        num_res_blocks: 2
+        attention_resolutions:
+        - 32
+        sequence_length: 3
+        dropout: 0.1
+        channel_mult:
+        - 1
+        - 2
+        - 4
+        - 8
+        attention_names:
+        - local
+        - local
+        - local
+        - local
+        patch_size:
+        - 4
+        - 4
+        kernel_size:
+        - 7
+        - 7
+        neighbor_heads: 16
+        conv_resample: true
+        dims: 2
+        use_checkpoint: true
+        use_fp16: false
+        num_heads: 1
+        num_head_channels: -1
+        num_heads_upsample: -1
+        use_scale_shift_norm: true
+        resblock_updown: true
+        use_new_attention_order: false
+        time_emb_fourier: true
+    conditioner_config:
+      target: sgm.modules.GeneralConditioner
+      params:
+        emb_models:
+        - is_trainable: true
+          input_key: S2
+          ucg_rate: 0.0
+          target: sgm.modules.encoders.modules.IndentityEmbedder
+    first_stage_config:
+      target: sgm.models.autoencoder.IdentityFirstStage
+    loss_fn_config:
+      target: sgm.modules.diffusionmodules.loss.TemporalResidualDiffusion_Alpha_YUV
+      params:
+        rgb2yuv_config:
+          target: sgm.util.rgb2yuv_s1s2_minus1_1
+        yuv_multiple: 1.0
+        attention_multiple: 3.0
+        unattention_multiple: 2.0
+        threshold: 0.999
+        batch2model_keys:
+        - dates
+        loss_weighting_config:
+          target: sgm.modules.diffusionmodules.loss_weighting.TemporalResidualEDMWeighting
+          params:
+            sigma_input: 1.0
+            sigma_mu: 1.0
+        sigma_sampler_config:
+          target: sgm.modules.diffusionmodules.sigma_sampling.EDMSampling
+          params:
+            p_mean: -1.4
+            p_std: 1.4
+    optimizer_config:
+      target: torch.optim.AdamW
+      params:
+        weight_decay: 0.01
+    scheduler_config:
+      target: torch.optim.lr_scheduler.LambdaLR
+      params:
+        lr_lambda:
+          target: sgm.lr_scheduler.LambdaWarmUpCosineScheduler
+          params:
+            warm_up_steps: 500
+            lr_min: 0.01
+            lr_max: 1.0
+            lr_start: 0.0
+            max_decay_steps: 50000
+            verbosity_interval: 0
+    sampler_config:
+      target: sgm.modules.diffusionmodules.sampling.TemporalResidualEulerEDMSampler
+      params:
+        num_steps: 5
+        s_churn: 0.0
+        discretization_config:
+          target: sgm.modules.diffusionmodules.discretizer.EDMDiscretization
+          params:
+            sigma_min: 0.001
+            sigma_max: 100.0
+    to_rgb_config:
+      target: sgm.util.S1andS2_to_rgb
+    compute_lpips: false
+data:
+  target: sgm.data.base.DataModuleFromConfig
+  params:
+    batch_size: 1
+    num_workers: 2
+    wrap: false
+    train:
+      target: sgm.data.allclear.allclear.AllClear
+      params:
+        manifest: ${allclear.train_manifest}
+        rescale: true
+        preprocess: true
+        data_root: ${allclear.train_root}
+        mode: train
+        multi_temporal: 3
+        seed: 23
+    validation:
+      target: sgm.data.allclear.allclear.AllClear
+      params:
+        manifest: ${allclear.val_manifest}
+        rescale: true
+        preprocess: false
+        data_root: ${allclear.train_root}
+        mode: val
+        multi_temporal: 3
+        seed: 23
+    test:
+      target: sgm.data.allclear.allclear.AllClear
+      params:
+        manifest: ${allclear.test_manifest}
+        rescale: true
+        preprocess: false
+        load_masks: false
+        data_root: ${allclear.test_root}
+        mode: test
+        multi_temporal: 3
+        seed: 23
+    predict:
+      target: sgm.data.allclear.allclear.AllClear
+      params:
+        manifest: ${allclear.test_manifest}
+        rescale: true
+        preprocess: false
+        load_masks: false
+        data_root: ${allclear.test_root}
+        mode: test
+        multi_temporal: 3
+        seed: 23
+lightning:
+  modelcheckpoint:
+    params:
+      monitor: RMSE
+      mode: min
+      save_top_k: 1
+      every_n_epochs: 1
+      filename: best-{epoch:03d}-{RMSE:.4f}
+      save_last: true
+  strategy:
+    target: pytorch_lightning.strategies.SingleDeviceStrategy
+    params:
+      device: cuda:0
+  callbacks:
+    image_logger:
+      target: main.ImageLogger
+      params:
+        disabled: true
+    progress_bar:
+      target: pytorch_lightning.callbacks.TQDMProgressBar
+      params:
+        refresh_rate: 1
+  trainer:
+    accelerator: gpu
+    devices:
+    - 0
+    precision: 32-true
+    num_sanity_val_steps: 0
+    benchmark: false
+    accumulate_grad_batches: 1
+    max_epochs: 100
+    check_val_every_n_epoch: 1
+    gradient_clip_val: 1.0
+    log_every_n_steps: 1
+    enable_progress_bar: true
+allclear:
+  train_root: ../data_train
+  test_root: ../data_test/allclear_dataset
+  train_manifest: null
+  val_manifest: null
+  test_manifest: ../data_test/s2p_tx3_test_3k_1proi_v1.json

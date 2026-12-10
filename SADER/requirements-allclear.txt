@@ -1,0 +1,24 @@
+# Python 3.10-3.12; retain the notebook's matching torch/torchvision CUDA builds.
+# Install torch >=2.4 and matching torchvision separately if they are absent.
+pytorch-lightning>=2.4,<3
+lightning>=2.4,<3
+omegaconf>=2.3,<3
+safetensors>=0.4
+numpy>=1.26,<3
+rasterio>=1.3
+scipy>=1.11
+pandas>=2
+matplotlib>=3.8
+Pillow>=10
+tqdm>=4.66
+natsort>=8
+einops>=0.8
+dctorch>=0.1.2
+opencv-python-headless>=4.8
+albumentations>=1.3,<2
+s2cloudless>=1.7
+lpips==0.1.4
+wandb>=0.17
+packaging>=24
+fsspec>=2024.6
+requests>=2.31
